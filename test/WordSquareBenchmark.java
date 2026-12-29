@@ -1,9 +1,11 @@
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -23,10 +25,23 @@ public final class WordSquareBenchmark {
         Set<String> validWords = dictionary.stream()
                 .map(line -> line.strip().toLowerCase(Locale.ROOT))
                 .collect(Collectors.toUnmodifiableSet());
+        List<Fixture> fixtures = loadFixtures(validWords);
         System.out.printf(Locale.ROOT, "Read %,d dictionary lines in %.2f ms%n", dictionary.size(), readMillis);
         System.out.printf("Median of %d runs after %d warmups; milliseconds per run%n", MEASURED_RUNS, WARMUP_RUNS);
         System.out.printf("%-18s %-12s %12s %12s%n", "Fixture", "Result", "Index (ms)", "Search (ms)");
+        for (Fixture fixture : fixtures) {
+            benchmark(fixture, dictionary, validWords);
+        }
 
+        // Run diagnostics separately so their work doesn't affect the timing samples.
+        System.out.println("\nUntimed search diagnostics (one run per fixture)");
+        for (Fixture fixture : fixtures) {
+            diagnose(fixture, dictionary, validWords);
+        }
+    }
+
+    private static List<Fixture> loadFixtures(Set<String> validWords) throws IOException {
+        List<Fixture> fixtures = new ArrayList<>();
         for (String name : List.of("5-feast", "6-public", "7-bravado")) {
             List<String> witness = Files.readAllLines(FIXTURES.resolve(name + ".square"));
             char[] cells = String.join("", witness).toCharArray();
@@ -34,7 +49,7 @@ public final class WordSquareBenchmark {
             String letters = new String(cells);
             var puzzle = new WordSquareSolver.Puzzle(witness.size(), letters);
             WordSquareTest.verifyRows(witness, validWords, puzzle.size(), letters);
-            benchmark(name, puzzle, true, dictionary, validWords);
+            fixtures.add(new Fixture(name, puzzle, true));
         }
 
         List<String> nearMiss = Files.readAllLines(FIXTURES.resolve("7-near-miss.puzzle"));
@@ -42,11 +57,12 @@ public final class WordSquareBenchmark {
             throw new IllegalArgumentException("7-near-miss.puzzle must contain exactly two lines.");
         }
         var puzzle = new WordSquareSolver.Puzzle(Integer.parseInt(nearMiss.get(0)), nearMiss.get(1));
-        benchmark("7-near-miss", puzzle, false, dictionary, validWords);
+        fixtures.add(new Fixture("7-near-miss", puzzle, false));
+        return fixtures;
     }
 
-    private static void benchmark(String name, WordSquareSolver.Puzzle puzzle, boolean solvable,
-                                  List<String> dictionary, Set<String> validWords) {
+    private static void benchmark(Fixture fixture, List<String> dictionary, Set<String> validWords) {
+        var puzzle = fixture.puzzle();
         var solver = new WordSquareSolver();
         long[] indexTimes = new long[MEASURED_RUNS];
         long[] searchTimes = new long[MEASURED_RUNS];
@@ -57,21 +73,57 @@ public final class WordSquareBenchmark {
             var result = solver.solve(puzzle, index);
             long finished = System.nanoTime();
 
-            if (result.isPresent() != solvable) {
-                throw new AssertionError(name + ": expected " + (solvable ? "a solution" : "no solution"));
-            }
-            result.ifPresent(rows -> WordSquareTest.verifyRows(rows, validWords, puzzle.size(), puzzle.letters()));
+            verifyResult(fixture, result, validWords);
             if (run >= 0) {
                 indexTimes[run] = indexed - start;
                 searchTimes[run] = finished - indexed;
             }
         }
-        System.out.printf(Locale.ROOT, "%-18s %-12s %12.2f %12.2f%n", name, solvable ? "Solved" : "No solution",
-                medianMillis(indexTimes), medianMillis(searchTimes));
+        System.out.printf(Locale.ROOT, "%-18s %-12s %12.2f %12.2f%n", fixture.name(),
+                fixture.solvable() ? "Solved" : "No solution", medianMillis(indexTimes), medianMillis(searchTimes));
+    }
+
+    private static void diagnose(Fixture fixture, List<String> dictionary, Set<String> validWords) {
+        var index = new WordIndex(fixture.puzzle().size(), dictionary.stream());
+        var stats = new WordSquareSolver.SearchStats();
+        var result = new WordSquareSolver().solve(fixture.puzzle(), index, stats);
+        verifyResult(fixture, result, validWords);
+        if (stats.tooManyOddCountsAtStart) {
+            System.out.println(fixture.name() + ": rejected before search (too many odd counts for the diagonal)");
+            return;
+        }
+        long rowsRejected = stats.rowsRejectedForLetterShortage + stats.rowsRejectedForTooManyOddCounts
+                + stats.rowsRejectedForMissingNextWord + stats.rowsRejectedForMissingLaterWord;
+        int finalRow = result.isPresent() ? 1 : 0;
+        if (stats.rowWordsTried != rowsRejected + stats.rowsAcceptedForFurtherSearch + finalRow) {
+            throw new AssertionError(fixture.name() + ": search counters did not account for every row tried");
+        }
+
+        System.out.printf(Locale.ROOT, "%s: %,d of %,d indexed words fit the puzzle's supply%n",
+                fixture.name(), stats.wordsThatFitSupply, index.matching("").size());
+        System.out.printf(Locale.ROOT, "  Row words tried: %,d; rows kept for further search: %,d%n",
+                stats.rowWordsTried, stats.rowsAcceptedForFurtherSearch);
+        System.out.printf(Locale.ROOT,
+                "  Rows rejected: %,d not enough letters, %,d too many odd letter counts%n",
+                stats.rowsRejectedForLetterShortage, stats.rowsRejectedForTooManyOddCounts);
+        System.out.printf(Locale.ROOT,
+                "                 %,d no word for the next row, %,d no word for a later row%n",
+                stats.rowsRejectedForMissingNextWord, stats.rowsRejectedForMissingLaterWord);
+        System.out.printf(Locale.ROOT, "  Prefixes checked for later rows: %,d%n", stats.laterRowPrefixesChecked);
+    }
+
+    private static void verifyResult(Fixture fixture, Optional<List<String>> result, Set<String> validWords) {
+        if (result.isPresent() != fixture.solvable()) {
+            throw new AssertionError(fixture.name() + ": expected " + (fixture.solvable() ? "a solution" : "no solution"));
+        }
+        var puzzle = fixture.puzzle();
+        result.ifPresent(rows -> WordSquareTest.verifyRows(rows, validWords, puzzle.size(), puzzle.letters()));
     }
 
     private static double medianMillis(long[] times) {
         Arrays.sort(times);
         return times[times.length / 2] / 1_000_000.0;
     }
+
+    private record Fixture(String name, WordSquareSolver.Puzzle puzzle, boolean solvable) {}
 }

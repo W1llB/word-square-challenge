@@ -34,11 +34,19 @@ public final class WordSquareTest {
 
         var partialFailure = new WordIndex(2, Stream.of("ab", "ba", "bb"));
         check(solver.solve(2, "abbb", partialFailure).orElseThrow().equals(List.of("ab", "bb")),
-                "A candidate that fails halfway through must restore every decremented letter.");
+                "A candidate that does not fit must leave all letters available for the next candidate.");
+        var missingFuturePrefix = new WordIndex(3, Stream.of("aaz", "abb", "baz", "bza"));
+        check(solver.solve(3, "aaabbbbzz", missingFuturePrefix).orElseThrow().equals(List.of("abb", "baz", "bza")),
+                "A branch with no match for a later row must not affect the next branch's letter counts.");
+        var sharedPrefixDemand = new WordIndex(3, Stream.of("abb", "acc", "bca", "cab", "cba"));
+        // Both future rows could start with b after abb, but its two b's already use the entire supply.
+        check(solver.solve(3, "aaabbcccc", sharedPrefixDemand).orElseThrow().equals(List.of("acc", "cab", "cba")),
+                "Rejecting combined prefix demand must leave the letters available to later branches.");
         expectException(IllegalArgumentException.class, () -> solver.solve(2, "aabbb", words));
         expectException(IllegalArgumentException.class, () -> solver.solve(2, "aáb!", words));
         expectException(IllegalArgumentException.class, () -> solver.solve(1, "a", words));
         verifyPrefixBoundaries();
+        verifyDiagonalParity(solver);
         WordSquareOracleTest.verify();
 
         Path dictionary = Files.createTempFile("word-square-test-", ".txt");
@@ -74,6 +82,23 @@ public final class WordSquareTest {
         } else {
             System.out.println("Skipped dictionary-backed cases: pass enable1.txt to run them.");
         }
+    }
+
+    private static void verifyDiagonalParity(WordSquareSolver solver) {
+        var impossible = new WordSquareSolver.Puzzle(2, "abcd");
+        var initialStats = new WordSquareSolver.SearchStats();
+        var words = new WordIndex(2, Stream.of("ab", "bc", "cd"));
+        check(solver.solve(impossible, words, initialStats).isEmpty()
+                        && initialStats.tooManyOddCountsAtStart && initialStats.rowWordsTried == 0,
+                "Four odd letter counts cannot fit in two diagonal cells.");
+
+        var solvable = new WordSquareSolver.Puzzle(3, "aaaaaacde");
+        var branchStats = new WordSquareSolver.SearchStats();
+        var candidates = new WordIndex(3, Stream.of("aaa", "aae", "ada", "caa"));
+        // Starting with aaa reserves five a's and leaves four odd counts for two diagonal cells.
+        check(solver.solve(solvable, candidates, branchStats).orElseThrow().equals(List.of("caa", "ada", "aae"))
+                        && branchStats.rowsRejectedForTooManyOddCounts > 0,
+                "A parity rejection must leave later branches free to find the first valid square.");
     }
 
     private static void verifyPrefixBoundaries() {

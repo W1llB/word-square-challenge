@@ -1,5 +1,6 @@
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -24,8 +25,24 @@ final class WordIndex {
                 .toList();
     }
 
+    private WordIndex(int size, List<String> sortedWords) {
+        this.size = size;
+        this.words = sortedWords;
+    }
+
     int size() {
         return size;
+    }
+
+    WordIndex filtered(Predicate<String> keep) {
+        // Filtering preserves the sorted order and leaves the original index intact.
+        return new WordIndex(size, words.stream().filter(keep).toList());
+    }
+
+    boolean hasMatch(String prefix) {
+        // If the first word at or after the prefix doesn't match, no later word can.
+        int first = lowerBound(prefix);
+        return first < words.size() && words.get(first).startsWith(prefix);
     }
 
     List<String> matching(String prefix) {

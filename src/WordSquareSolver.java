@@ -7,78 +7,205 @@ import java.util.Locale;
 import java.util.Optional;
 
 final class WordSquareSolver {
+    private static final int ALPHABET_SIZE = 26;
+
     Optional<List<String>> solve(int size, String letters, WordIndex words) {
         return solve(new Puzzle(size, letters), words);
     }
 
     Optional<List<String>> solve(Puzzle puzzle, WordIndex words) {
+        return solve(puzzle, words, null);
+    }
+
+    Optional<List<String>> solve(Puzzle puzzle, WordIndex words, SearchStats stats) {
         if (puzzle.size() != words.size()) {
             throw new IllegalArgumentException("Puzzle size must match the dictionary index size.");
         }
 
         String letters = puzzle.letters();
-        // The puzzle normalises letters to a–z, so subtracting 'a' gives a slot from 0 to 25.
-        int[] remaining = new int[26];
+        int[] availableLetters = new int[ALPHABET_SIZE];
         for (int i = 0; i < letters.length(); i++) {
-            remaining[letters.charAt(i) - 'a']++;
+            availableLetters[letterIndex(letters.charAt(i))]++;
+        }
+        // Off-diagonal letters are used in pairs, so each odd count needs a diagonal cell.
+        int oddLetterCounts = 0;
+        for (int count : availableLetters) {
+            oddLetterCounts += count % 2; // The remainder is 1 for an odd count, 0 for even.
+        }
+        if (oddLetterCounts > puzzle.size()) {
+            if (stats != null) {
+                stats.tooManyOddCountsAtStart = true;
+            }
+            return Optional.empty();
         }
 
+        WordIndex eligibleWords = words.filtered(word -> fitsOriginalSupply(word, availableLetters));
+        List<String> firstRowChoices = eligibleWords.matching("");
+        if (stats != null) {
+            stats.wordsThatFitSupply = firstRowChoices.size();
+        }
+        // Skip extra lookahead if there's at most one word to try at each depth.
+        boolean checkLaterPrefixes = firstRowChoices.size() > 1;
+
+        // Available letters exclude both placed cells and their reserved mirrors.
+        int[] lettersLeftIfPlaced = new int[availableLetters.length];
+
         List<String> rows = new ArrayList<>();
-        Deque<Iterator<String>> pending = new ArrayDeque<>();
-        pending.push(words.matching("").iterator());
         // Keep an iterator at each depth so backtracking can resume at the next candidate.
-        while (!pending.isEmpty()) {
-            Iterator<String> candidates = pending.peek();
-            if (!candidates.hasNext()) {
+        Deque<Iterator<String>> rowChoicesByDepth = new ArrayDeque<>();
+        rowChoicesByDepth.push(firstRowChoices.iterator());
+        while (!rowChoicesByDepth.isEmpty()) {
+            Iterator<String> rowChoices = rowChoicesByDepth.peek();
+            if (!rowChoices.hasNext()) {
                 // This depth is exhausted; undo the row that led here, unless we're at the root.
-                pending.pop();
+                rowChoicesByDepth.pop();
                 if (!rows.isEmpty()) {
-                    restore(rows.remove(rows.size() - 1), remaining, puzzle.size());
+                    String removed = rows.remove(rows.size() - 1);
+                    int removedRow = rows.size();
+                    int diagonalSlot = letterIndex(removed.charAt(removedRow));
+                    restoreRowAndMirrorLetters(removed, removedRow, availableLetters);
+                    oddLetterCounts += oddCountChange(availableLetters[diagonalSlot]);
                 }
                 continue;
             }
 
-            String candidate = candidates.next();
-            if (!consume(candidate, remaining)) {
+            String rowWord = rowChoices.next();
+            if (stats != null) {
+                stats.rowWordsTried++;
+            }
+            int rowIndex = rows.size();
+            System.arraycopy(availableLetters, 0, lettersLeftIfPlaced, 0, availableLetters.length);
+            if (!tryBudgetRowAndMirrors(rowWord, rowIndex, lettersLeftIfPlaced)) {
+                if (stats != null) {
+                    stats.rowsRejectedForLetterShortage++;
+                }
                 continue;
             }
-            rows.add(candidate);
+
+            int nextRow = rowIndex + 1;
+            // Mirror reservations use pairs. Only the diagonal changes the number of odd counts.
+            int diagonalSlot = letterIndex(rowWord.charAt(rowIndex));
+            int oddCountsAfterPlacement = oddLetterCounts + oddCountChange(lettersLeftIfPlaced[diagonalSlot]);
+            if (oddCountsAfterPlacement > puzzle.size() - nextRow) {
+                if (stats != null) {
+                    stats.rowsRejectedForTooManyOddCounts++;
+                }
+                continue;
+            }
+
+            // Try the row without committing its reservations yet.
+            rows.add(rowWord);
             if (rows.size() == puzzle.size()) {
                 // All cells are filled without overspending any letter, so none can be left over.
                 return Optional.of(List.copyOf(rows));
             }
-            pending.push(words.matching(nextPrefix(rows)).iterator());
+            List<String> nextRowChoices = eligibleWords.matching(columnPrefix(rows, nextRow));
+            // A missing prefix rules out the branch, even if it belongs to a later row.
+            if (nextRowChoices.isEmpty()) {
+                if (stats != null) {
+                    stats.rowsRejectedForMissingNextWord++;
+                }
+                rows.remove(rows.size() - 1);
+                continue;
+            }
+            if (checkLaterPrefixes && !laterRowsHaveMatches(rows, eligibleWords, stats)) {
+                if (stats != null) {
+                    stats.rowsRejectedForMissingLaterWord++;
+                }
+                rows.remove(rows.size() - 1);
+                continue;
+            }
+
+            if (stats != null) {
+                stats.rowsAcceptedForFurtherSearch++;
+            }
+            System.arraycopy(lettersLeftIfPlaced, 0, availableLetters, 0, availableLetters.length);
+            oddLetterCounts = oddCountsAfterPlacement;
+            rowChoicesByDepth.push(nextRowChoices.iterator());
         }
         return Optional.empty();
     }
 
-    private String nextPrefix(List<String> rows) {
-        int depth = rows.size();
-        StringBuilder prefix = new StringBuilder(depth);
-        // Read down the next column: those letters must start the corresponding row.
-        for (String row : rows) {
-            prefix.append(row.charAt(depth));
-        }
-
-        return prefix.toString();
-    }
-
-    private boolean consume(String word, int[] remaining) {
-        // The forced prefix occupies new cells too, so charge the entire row.
-        for (int i = 0; i < word.length(); i++) {
-            if (--remaining[word.charAt(i) - 'a'] < 0) {
-                // Undo only the letters tried so far, including the failed decrement.
-                restore(word, remaining, i + 1);
+    private boolean laterRowsHaveMatches(List<String> rows, WordIndex words, SearchStats stats) {
+        // The next row was checked already. Every later row also needs a possible prefix.
+        for (int column = rows.size() + 1; column < words.size(); column++) {
+            if (stats != null) {
+                stats.laterRowPrefixesChecked++;
+            }
+            if (!words.hasMatch(columnPrefix(rows, column))) {
                 return false;
             }
         }
         return true;
     }
 
-    private void restore(String word, int[] remaining, int count) {
-        for (int i = 0; i < count; i++) {
-            remaining[word.charAt(i) - 'a']++;
+    private String columnPrefix(List<String> rows, int column) {
+        StringBuilder prefix = new StringBuilder(rows.size());
+        // Read down the column: those letters must start the corresponding row.
+        for (String row : rows) {
+            prefix.append(row.charAt(column));
         }
+
+        return prefix.toString();
+    }
+
+    private boolean fitsOriginalSupply(String word, int[] supply) {
+        int[] needed = new int[supply.length];
+        for (int i = 0; i < word.length(); i++) {
+            int slot = letterIndex(word.charAt(i));
+            if (++needed[slot] > supply[slot]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean tryBudgetRowAndMirrors(String word, int row, int[] available) {
+        // The prefix was reserved by earlier rows. The diagonal is one cell;
+        // each letter to its right also commits a matching cell in a future row.
+        int diagonalSlot = letterIndex(word.charAt(row));
+        if (--available[diagonalSlot] < 0) {
+            return false;
+        }
+        for (int column = row + 1; column < word.length(); column++) {
+            int slot = letterIndex(word.charAt(column));
+            available[slot] -= 2;
+            if (available[slot] < 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void restoreRowAndMirrorLetters(String word, int row, int[] available) {
+        // Leave the prefix reservations in place: they belong to earlier rows.
+        available[letterIndex(word.charAt(row))]++;
+        for (int column = row + 1; column < word.length(); column++) {
+            available[letterIndex(word.charAt(column))] += 2;
+        }
+    }
+
+    private int oddCountChange(int updatedCount) {
+        // Changing a count by one flips its parity: even loses an odd count; odd gains one.
+        return updatedCount % 2 == 0 ? -1 : 1;
+    }
+
+    private static int letterIndex(char letter) {
+        // Inputs are normalised to ASCII a–z. Their consecutive values map to slots 0–25.
+        return letter - 'a';
+    }
+
+    // Optional counters for one untimed diagnostic solve, not used by the CLI.
+    static final class SearchStats {
+        boolean tooManyOddCountsAtStart;
+        int wordsThatFitSupply;
+        long rowWordsTried;
+        long rowsRejectedForLetterShortage;
+        long rowsRejectedForTooManyOddCounts;
+        long rowsRejectedForMissingNextWord;
+        long rowsRejectedForMissingLaterWord;
+        long laterRowPrefixesChecked;
+        long rowsAcceptedForFurtherSearch;
     }
 
     record Puzzle(int size, String letters) {

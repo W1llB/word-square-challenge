@@ -80,31 +80,30 @@ failure to write the square reports an error on stderr (exit 2).
 
 ## How it works
 
-At each step, the existing rows determine the prefix of the next row. The
-dictionary index stores an immutable sorted list of words of the right length.
-Two binary searches locate the contiguous range that matches the prefix, so
-the index doesn't have to store every prefix separately.
-
-Each new row's prefix mirrors the letters above it in its corresponding column,
-so it satisfies symmetry with every earlier row. The remaining letter counts
-equal the input counts minus the letters in the accepted rows. A candidate uses
-letters for the entire row, including its forced prefix. A rejected candidate
-restores any counts it changed; backtracking restores the whole removed row.
-Once `n` dictionary rows fill all `n²` cells without overspending any letter,
-every input letter has been used exactly as often as supplied. A valid solution
-can never fail either the prefix check or the letter check, so exhausting the
-candidates proves there is no solution for that dictionary.
-
-The grid is a list of strings. Depth-first search keeps one candidate iterator
-per level of an explicit stack. Recursion would be simpler for the supplied
-sizes; using a stack avoids dependence on the JVM call-stack depth for larger
-puzzles, at the cost of managing candidate and rollback state explicitly.
+- **Prepare:** Sort dictionary words of the right length and discard any word
+  that cannot fit the puzzle's letter supply.
+- **Find candidates:** Read down the next column to get the next row's required
+  prefix. Two binary searches find its matching words in the sorted dictionary.
+- **Reject dead ends:** Budget one letter for a new diagonal cell and two for
+  each cell to its right: one for the cell itself and one for its forced mirror.
+  The row's prefix was already reserved by earlier rows. Reject the branch if
+  the letters run out or any later row's prefix has no dictionary match.
+  Every odd letter count also needs a remaining diagonal cell because all
+  off-diagonal cells come in matching pairs.
+- **Descend or backtrack:** Commit the new reservations when taking a branch;
+  release those same reservations when undoing it. An explicit stack tracks
+  where to resume without relying on JVM recursion depth.
+- **Finish:** The prefixes enforce symmetry. Filling all `n²` cells without
+  exceeding any letter count uses exactly the supplied letters. If the search
+  exhausts every branch, there is no solution for that dictionary.
 
 ## Performance benchmarks
 
-From the project root after compiling the sources and tests, run:
+From the project root, compile both the solver and the benchmark before comparing runs:
 
 ```sh
+mkdir -p out
+javac --release 17 -d out src/*.java test/*.java
 java -Xmx1g -cp out WordSquareBenchmark enable1.txt
 ```
 
@@ -125,10 +124,41 @@ search times (seven measured runs after three warmups per fixture). Every
 result is checked outside the timed sections. There are no timing-based pass
 thresholds; compare results using the same dictionary, JVM, heap, and machine.
 
-In one Java 21 run with a 1 GiB heap, the solvable 7 × 7 fixture took about
-0.86 s of median search time, versus 10.50 s for the near miss. Median indexing
-took about 45–48 ms for both. The near miss has to exhaust the search rather
-than stop at the first solution; puzzle size alone does not predict runtime.
+After the timing runs, the runner prints **Untimed search diagnostics** for each fixture:
+
+- **Indexed words that fit the puzzle's supply:** how many dictionary words
+  remain after filtering by the puzzle's letters.
+- **Row words tried:** every word the solver tries as a row, including repeated
+  tries in different partial squares.
+- **Rows kept for further search:** rows the solver keeps while it tries to fill
+  the next row. This excludes the final row of a completed square.
+- **Rows rejected:** counts for each reason a row is skipped:
+  - **Not enough letters:** the row and its matching cells don't fit the letters left.
+  - **Too many odd letter counts:** more odd counts remain than diagonal cells.
+    The runner also flags puzzles that fail this check before trying any row words.
+  - **No word for the next row** or **no word for a later row:** the required
+    prefix has no match in the filtered dictionary.
+- **Prefixes checked for later rows:** how often the solver looks beyond the
+  next row. Compare this with **No word for a later row** to see how often
+  those checks rule out a partial square, not how long each check takes.
+
+The search measurement includes filtering the index for the puzzle's letter
+supply. The near miss has to exhaust the remaining branches rather than
+stop at the first solution; puzzle size alone does not predict runtime.
+
+In one before/after comparison on the same machine (Java 21, 1 GiB heap), the
+7 × 7 near miss went from **8.51 s to 1.81 s** median search time after adding
+letter-count filtering and checks for later row prefixes. The solvable 7 × 7
+fixture went from **533 ms to 121 ms**. These are measurements for these inputs,
+not a guarantee that the extra checks pay off on every puzzle.
+
+In a separate before/after comparison with the same settings, reserving the
+letters for mirrored cells reduced median search time from **3.14 s to 119 ms**
+for the 7 × 7 near miss and from **121 ms to 36 ms** for the solvable 7 × 7.
+
+Rejecting rows with too many odd letter counts cut row words tried from **393,796 to 348,222**
+on the 7 × 7 near miss and from **109,864 to 35,048** on the 6 × 6 fixture.
+These counts measure work avoided independently of timing variation.
 
 ## Stress-testing and practical limits
 
@@ -141,9 +171,9 @@ know that up front and has to backtrack for the unsatisfiable input.
 
 | Puzzle | Input letters | Result | Elapsed | Peak RSS |
 |---|---|---|---:|---:|
-| 4,500 × 4,500, single candidate | 20,250,000 `a`s | Solved | 0.86 s | 141 MiB |
-| 11 × 11, multiple solutions | 110 `a`s, 11 `b`s | Solved | 0.22 s | 55 MiB |
-| 11 × 11, late failure | 109 `a`s, 12 `b`s | No solution | 0.68 s | 118 MiB |
+| 4,500 × 4,500, single candidate | 20,250,000 `a`s | Solved | 2.04 s | 141 MiB |
+| 11 × 11, multiple solutions | 110 `a`s, 11 `b`s | Solved | 0.41 s | 42 MiB |
+| 11 × 11, late failure | 109 `a`s, 12 `b`s | No solution | 1.29 s | 86 MiB |
 
 These single-run measurements include input, dictionary loading, search, and
 output redirected to disk. They were taken on Java 21 with a 1 GiB heap; the
