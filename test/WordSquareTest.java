@@ -16,35 +16,35 @@ public final class WordSquareTest {
         }
 
         WordSquareSolver solver = new WordSquareSolver();
-        var words = new WordIndex(2, Stream.of("aa", "ab", "ba"));
-        check(solver.solve(2, "aabb", words).orElseThrow().equals(List.of("ab", "ba")),
+        var twoLetterIndex = new WordIndex(2, Stream.of("aa", "ab", "ba"));
+        check(solver.solve(2, "aabb", twoLetterIndex).orElseThrow().equals(List.of("ab", "ba")),
                 "A failed first row must not consume letters from later branches.");
         check(solver.solve(2, "aabb", new WordIndex(2, Stream.of("aa", "ab"))).isEmpty(),
                 "An impossible square must not return a result.");
-        check(solver.solve(2, "aaaa", words).orElseThrow().equals(List.of("aa", "aa")),
+        check(solver.solve(2, "aaaa", twoLetterIndex).orElseThrow().equals(List.of("aa", "aa")),
                 "Repeated rows are allowed.");
-        check(solver.solve(2, "abbb", words).isEmpty(),
+        check(solver.solve(2, "abbb", twoLetterIndex).isEmpty(),
                 "A square must use the exact multiplicity of each letter.");
-        var shuffled = new WordIndex(2, Stream.of(" ba ", "AB", "ab"));
-        check(solver.solve(2, "AAbb", shuffled).orElseThrow().equals(List.of("ab", "ba")),
+        var unsortedDictionaryIndex = new WordIndex(2, Stream.of(" ba ", "AB", "ab"));
+        check(solver.solve(2, "AAbb", unsortedDictionaryIndex).orElseThrow().equals(List.of("ab", "ba")),
                 "With two valid squares, choose the first in sorted order regardless of dictionary input order.");
-        check(shuffled.matching("a").equals(List.of("ab")) && shuffled.matching("z").isEmpty(),
+        check(unsortedDictionaryIndex.matching("a").equals(List.of("ab")) && unsortedDictionaryIndex.matching("z").isEmpty(),
                 "Prefix lookup must normalize and deduplicate entries and handle a missing prefix.");
-        expectException(UnsupportedOperationException.class, () -> shuffled.matching("a").clear());
+        expectException(UnsupportedOperationException.class, () -> unsortedDictionaryIndex.matching("a").clear());
 
-        var partialFailure = new WordIndex(2, Stream.of("ab", "ba", "bb"));
-        check(solver.solve(2, "abbb", partialFailure).orElseThrow().equals(List.of("ab", "bb")),
-                "A candidate that does not fit must leave all letters available for the next candidate.");
-        var missingFuturePrefix = new WordIndex(3, Stream.of("aaz", "abb", "baz", "bza"));
-        check(solver.solve(3, "aaabbbbzz", missingFuturePrefix).orElseThrow().equals(List.of("abb", "baz", "bza")),
-                "A branch with no match for a later row must not affect the next branch's letter counts.");
-        var sharedPrefixDemand = new WordIndex(3, Stream.of("abb", "acc", "bca", "cab", "cba"));
+        var indexWithLetterShortage = new WordIndex(2, Stream.of("ab", "ba", "bb"));
+        check(solver.solve(2, "abbb", indexWithLetterShortage).orElseThrow().equals(List.of("ab", "bb")),
+                "A row that needs too many letters must leave the supply unchanged for the next word tried.");
+        var indexWithMissingLaterWord = new WordIndex(3, Stream.of("aaz", "abb", "baz", "bza"));
+        check(solver.solve(3, "aaabbbbzz", indexWithMissingLaterWord).orElseThrow().equals(List.of("abb", "baz", "bza")),
+                "Rejecting a row with no word for a later row must leave the supply unchanged.");
+        var indexWithCompetingPrefixes = new WordIndex(3, Stream.of("abb", "acc", "bca", "cab", "cba"));
         // Both future rows could start with b after abb, but its two b's already use the entire supply.
-        check(solver.solve(3, "aaabbcccc", sharedPrefixDemand).orElseThrow().equals(List.of("acc", "cab", "cba")),
-                "Rejecting combined prefix demand must leave the letters available to later branches.");
-        expectException(IllegalArgumentException.class, () -> solver.solve(2, "aabbb", words));
-        expectException(IllegalArgumentException.class, () -> solver.solve(2, "aáb!", words));
-        expectException(IllegalArgumentException.class, () -> solver.solve(1, "a", words));
+        check(solver.solve(3, "aaabbcccc", indexWithCompetingPrefixes).orElseThrow().equals(List.of("acc", "cab", "cba")),
+                "Rejecting a row that leaves too few letters for its mirror cells must leave the supply unchanged.");
+        expectException(IllegalArgumentException.class, () -> solver.solve(2, "aabbb", twoLetterIndex));
+        expectException(IllegalArgumentException.class, () -> solver.solve(2, "aáb!", twoLetterIndex));
+        expectException(IllegalArgumentException.class, () -> solver.solve(1, "a", twoLetterIndex));
         verifyPrefixBoundaries();
         verifyDiagonalParity(solver);
         WordSquareOracleTest.verify();
@@ -85,27 +85,27 @@ public final class WordSquareTest {
     }
 
     private static void verifyDiagonalParity(WordSquareSolver solver) {
-        var impossible = new WordSquareSolver.Puzzle(2, "abcd");
-        var initialStats = new WordSquareSolver.SearchStats();
-        var words = new WordIndex(2, Stream.of("ab", "bc", "cd"));
-        check(solver.solve(impossible, words, initialStats).isEmpty()
-                        && initialStats.tooManyOddCountsAtStart && initialStats.rowWordsTried == 0,
+        var impossiblePuzzle = new WordSquareSolver.Puzzle(2, "abcd");
+        var impossiblePuzzleStats = new WordSquareSolver.SearchStats();
+        var twoLetterIndex = new WordIndex(2, Stream.of("ab", "bc", "cd"));
+        check(solver.solve(impossiblePuzzle, twoLetterIndex, impossiblePuzzleStats).isEmpty()
+                        && impossiblePuzzleStats.tooManyOddCountsAtStart && impossiblePuzzleStats.rowWordsTried == 0,
                 "Four odd letter counts cannot fit in two diagonal cells.");
 
-        var solvable = new WordSquareSolver.Puzzle(3, "aaaaaacde");
-        var branchStats = new WordSquareSolver.SearchStats();
-        var candidates = new WordIndex(3, Stream.of("aaa", "aae", "ada", "caa"));
+        var solvablePuzzle = new WordSquareSolver.Puzzle(3, "aaaaaacde");
+        var solvablePuzzleStats = new WordSquareSolver.SearchStats();
+        var threeLetterIndex = new WordIndex(3, Stream.of("aaa", "aae", "ada", "caa"));
         // Starting with aaa reserves five a's and leaves four odd counts for two diagonal cells.
-        check(solver.solve(solvable, candidates, branchStats).orElseThrow().equals(List.of("caa", "ada", "aae"))
-                        && branchStats.rowsRejectedForTooManyOddCounts > 0,
-                "A parity rejection must leave later branches free to find the first valid square.");
+        check(solver.solve(solvablePuzzle, threeLetterIndex, solvablePuzzleStats).orElseThrow().equals(List.of("caa", "ada", "aae"))
+                        && solvablePuzzleStats.rowsRejectedForTooManyOddCounts > 0,
+                "Rejecting a row with too many odd counts must not affect later row choices.");
     }
 
     private static void verifyPrefixBoundaries() {
         var index = new WordIndex(3, Stream.of("zzz", "azz", "aZa", "aaa", "baa", "az", "a!a"));
-        List<String> sorted = List.of("aaa", "aza", "azz", "baa", "zzz");
+        List<String> expectedWords = List.of("aaa", "aza", "azz", "baa", "zzz");
         for (String prefix : List.of("", "a", "az", "b", "z", "ab", "zy")) {
-            check(index.matching(prefix).equals(sorted.stream().filter(word -> word.startsWith(prefix)).toList()),
+            check(index.matching(prefix).equals(expectedWords.stream().filter(word -> word.startsWith(prefix)).toList()),
                     "Wrong index range for prefix: '" + prefix + "'");
         }
         check(new WordIndex(3, Stream.of("no")).matching("").isEmpty(), "Empty index must have no matches.");
@@ -123,11 +123,11 @@ public final class WordSquareTest {
             check(row.length() == dimension && validWords.contains(row), "Invalid row: " + row);
         }
         for (int column = 0; column < dimension; column++) {
-            StringBuilder vertical = new StringBuilder();
+            StringBuilder columnWord = new StringBuilder();
             for (String row : rows) {
-                vertical.append(row.charAt(column));
+                columnWord.append(row.charAt(column));
             }
-            check(rows.get(column).contentEquals(vertical), "Rows and columns must match.");
+            check(rows.get(column).contentEquals(columnWord), "Rows and columns must match.");
         }
         check(sortedLetters(String.join("", rows)).equals(sortedLetters(letters)),
                 "Square does not use the supplied letters exactly.");

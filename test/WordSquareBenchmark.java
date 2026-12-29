@@ -43,12 +43,12 @@ public final class WordSquareBenchmark {
     private static List<Fixture> loadFixtures(Set<String> validWords) throws IOException {
         List<Fixture> fixtures = new ArrayList<>();
         for (String name : List.of("5-feast", "6-public", "7-bravado")) {
-            List<String> witness = Files.readAllLines(FIXTURES.resolve(name + ".square"));
-            char[] cells = String.join("", witness).toCharArray();
-            Arrays.sort(cells);
-            String letters = new String(cells);
-            var puzzle = new WordSquareSolver.Puzzle(witness.size(), letters);
-            WordSquareTest.verifyRows(witness, validWords, puzzle.size(), letters);
+            List<String> knownSolution = Files.readAllLines(FIXTURES.resolve(name + ".square"));
+            char[] puzzleLetters = String.join("", knownSolution).toCharArray();
+            Arrays.sort(puzzleLetters);
+            String letters = new String(puzzleLetters);
+            var puzzle = new WordSquareSolver.Puzzle(knownSolution.size(), letters);
+            WordSquareTest.verifyRows(knownSolution, validWords, puzzle.size(), letters);
             fixtures.add(new Fixture(name, puzzle, true));
         }
 
@@ -69,14 +69,14 @@ public final class WordSquareBenchmark {
         for (int run = -WARMUP_RUNS; run < MEASURED_RUNS; run++) {
             long start = System.nanoTime();
             var index = new WordIndex(puzzle.size(), dictionary.stream());
-            long indexed = System.nanoTime();
+            long indexFinished = System.nanoTime();
             var result = solver.solve(puzzle, index);
-            long finished = System.nanoTime();
+            long searchFinished = System.nanoTime();
 
             verifyResult(fixture, result, validWords);
             if (run >= 0) {
-                indexTimes[run] = indexed - start;
-                searchTimes[run] = finished - indexed;
+                indexTimes[run] = indexFinished - start;
+                searchTimes[run] = searchFinished - indexFinished;
             }
         }
         System.out.printf(Locale.ROOT, "%-18s %-12s %12.2f %12.2f%n", fixture.name(),

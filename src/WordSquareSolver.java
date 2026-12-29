@@ -9,16 +9,16 @@ import java.util.Optional;
 final class WordSquareSolver {
     private static final int ALPHABET_SIZE = 26;
 
-    Optional<List<String>> solve(int size, String letters, WordIndex words) {
-        return solve(new Puzzle(size, letters), words);
+    Optional<List<String>> solve(int size, String letters, WordIndex dictionaryIndex) {
+        return solve(new Puzzle(size, letters), dictionaryIndex);
     }
 
-    Optional<List<String>> solve(Puzzle puzzle, WordIndex words) {
-        return solve(puzzle, words, null);
+    Optional<List<String>> solve(Puzzle puzzle, WordIndex dictionaryIndex) {
+        return solve(puzzle, dictionaryIndex, null);
     }
 
-    Optional<List<String>> solve(Puzzle puzzle, WordIndex words, SearchStats stats) {
-        if (puzzle.size() != words.size()) {
+    Optional<List<String>> solve(Puzzle puzzle, WordIndex dictionaryIndex, SearchStats stats) {
+        if (puzzle.size() != dictionaryIndex.size()) {
             throw new IllegalArgumentException("Puzzle size must match the dictionary index size.");
         }
 
@@ -39,8 +39,8 @@ final class WordSquareSolver {
             return Optional.empty();
         }
 
-        WordIndex eligibleWords = words.filtered(word -> fitsOriginalSupply(word, availableLetters));
-        List<String> firstRowChoices = eligibleWords.matching("");
+        WordIndex wordsThatFitSupply = dictionaryIndex.filtered(word -> fitsOriginalSupply(word, availableLetters));
+        List<String> firstRowChoices = wordsThatFitSupply.matching("");
         if (stats != null) {
             stats.wordsThatFitSupply = firstRowChoices.size();
         }
@@ -60,10 +60,10 @@ final class WordSquareSolver {
                 // This depth is exhausted; undo the row that led here, unless we're at the root.
                 rowChoicesByDepth.pop();
                 if (!rows.isEmpty()) {
-                    String removed = rows.remove(rows.size() - 1);
-                    int removedRow = rows.size();
-                    int diagonalSlot = letterIndex(removed.charAt(removedRow));
-                    restoreRowAndMirrorLetters(removed, removedRow, availableLetters);
+                    String removedWord = rows.remove(rows.size() - 1);
+                    int removedRowIndex = rows.size();
+                    int diagonalSlot = letterIndex(removedWord.charAt(removedRowIndex));
+                    restoreRowAndMirrorLetters(removedWord, removedRowIndex, availableLetters);
                     oddLetterCounts += oddCountChange(availableLetters[diagonalSlot]);
                 }
                 continue;
@@ -99,7 +99,7 @@ final class WordSquareSolver {
                 // All cells are filled without overspending any letter, so none can be left over.
                 return Optional.of(List.copyOf(rows));
             }
-            List<String> nextRowChoices = eligibleWords.matching(columnPrefix(rows, nextRow));
+            List<String> nextRowChoices = wordsThatFitSupply.matching(columnPrefix(rows, nextRow));
             // A missing prefix rules out the branch, even if it belongs to a later row.
             if (nextRowChoices.isEmpty()) {
                 if (stats != null) {
@@ -108,7 +108,7 @@ final class WordSquareSolver {
                 rows.remove(rows.size() - 1);
                 continue;
             }
-            if (checkLaterPrefixes && !laterRowsHaveMatches(rows, eligibleWords, stats)) {
+            if (checkLaterPrefixes && !laterRowsHaveMatches(rows, wordsThatFitSupply, stats)) {
                 if (stats != null) {
                     stats.rowsRejectedForMissingLaterWord++;
                 }
@@ -126,13 +126,13 @@ final class WordSquareSolver {
         return Optional.empty();
     }
 
-    private boolean laterRowsHaveMatches(List<String> rows, WordIndex words, SearchStats stats) {
+    private boolean laterRowsHaveMatches(List<String> rows, WordIndex wordsThatFitSupply, SearchStats stats) {
         // The next row was checked already. Every later row also needs a possible prefix.
-        for (int column = rows.size() + 1; column < words.size(); column++) {
+        for (int column = rows.size() + 1; column < wordsThatFitSupply.size(); column++) {
             if (stats != null) {
                 stats.laterRowPrefixesChecked++;
             }
-            if (!words.hasMatch(columnPrefix(rows, column))) {
+            if (!wordsThatFitSupply.hasMatch(columnPrefix(rows, column))) {
                 return false;
             }
         }

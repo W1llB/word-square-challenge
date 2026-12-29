@@ -34,15 +34,15 @@ final class WordIndex {
         return size;
     }
 
-    WordIndex filtered(Predicate<String> keep) {
+    WordIndex filtered(Predicate<String> keepWord) {
         // Filtering preserves the sorted order and leaves the original index intact.
-        return new WordIndex(size, words.stream().filter(keep).toList());
+        return new WordIndex(size, words.stream().filter(keepWord).toList());
     }
 
     boolean hasMatch(String prefix) {
         // If the first word at or after the prefix doesn't match, no later word can.
-        int first = lowerBound(prefix);
-        return first < words.size() && words.get(first).startsWith(prefix);
+        int firstPossibleMatch = lowerBound(prefix);
+        return firstPossibleMatch < words.size() && words.get(firstPossibleMatch).startsWith(prefix);
     }
 
     List<String> matching(String prefix) {
@@ -53,14 +53,14 @@ final class WordIndex {
         return words.subList(lowerBound(prefix), lowerBound(prefix + '{'));
     }
 
-    // Find the first index at or after the key in alphabetical order.
-    private int lowerBound(String key) {
+    // Find the first index at or after the search key in alphabetical order.
+    private int lowerBound(String searchKey) {
         int low = 0;
         int high = words.size();
         while (low < high) {
             int mid = low + (high - low) / 2;
-            // compareTo is negative if the middle word sorts before the key.
-            if (words.get(mid).compareTo(key) < 0) {
+            // compareTo is negative if the middle word sorts before the search key.
+            if (words.get(mid).compareTo(searchKey) < 0) {
                 low = mid + 1;
             } else {
                 // This word qualifies, but an earlier one might too.

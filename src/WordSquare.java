@@ -15,8 +15,8 @@ public final class WordSquare {
     }
 
     static int run(String[] args, PrintStream out, PrintStream err) {
-        boolean fileFlag = args.length > 0 && args[0].equals("--file");
-        if (args.length == 0 || args.length > 3 || (fileFlag && args.length < 2)) {
+        boolean hasFileFlag = args.length > 0 && args[0].equals("--file");
+        if (args.length == 0 || args.length > 3 || (hasFileFlag && args.length < 2)) {
             err.println("Usage: WordSquare <size> <letters> [dictionary-file]");
             err.println("       WordSquare <puzzle-file>");
             err.println("       WordSquare --file <puzzle-file> [dictionary-file]");
@@ -25,8 +25,9 @@ public final class WordSquare {
 
         String sizeText = args[0];
         String letters;
-        if (fileFlag || args.length == 1) {
-            String puzzleFile = fileFlag ? args[1] : args[0];
+        // A lone argument is a puzzle file; --file also allows a custom dictionary.
+        if (hasFileFlag || args.length == 1) {
+            String puzzleFile = hasFileFlag ? args[1] : args[0];
             try (BufferedReader reader = Files.newBufferedReader(Path.of(puzzleFile))) {
                 sizeText = reader.readLine();
                 letters = reader.readLine();
@@ -60,16 +61,16 @@ public final class WordSquare {
             return 2;
         }
 
-        String dictionary = args.length == 3 ? args[2] : "enable1.txt";
-        WordIndex words;
-        try (Stream<String> lines = Files.lines(Path.of(dictionary))) {
-            words = new WordIndex(size, lines);
+        String dictionaryFile = args.length == 3 ? args[2] : "enable1.txt";
+        WordIndex dictionaryIndex;
+        try (Stream<String> dictionaryLines = Files.lines(Path.of(dictionaryFile))) {
+            dictionaryIndex = new WordIndex(size, dictionaryLines);
         } catch (IOException | UncheckedIOException | InvalidPathException exception) {
             err.println("Could not read dictionary: " + exception.getMessage());
             return 2;
         }
 
-        Optional<List<String>> square = new WordSquareSolver().solve(puzzle, words);
+        Optional<List<String>> square = new WordSquareSolver().solve(puzzle, dictionaryIndex);
         if (square.isEmpty()) {
             err.println("No solution.");
             return 1;
