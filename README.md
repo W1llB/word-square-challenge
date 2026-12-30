@@ -18,7 +18,7 @@ Build and solve the first challenge case:
 
 ```sh
 mkdir -p out
-javac --release 17 -d out src/*.java
+javac --release 17 -encoding UTF-8 -d out src/*.java
 java -cp out WordSquare 4 aaccdeeeemmnnnoo
 ```
 
@@ -34,7 +34,7 @@ need
 Run the full test suite:
 
 ```sh
-javac --release 17 -cp out -d out test/*.java
+javac --release 17 -encoding UTF-8 -cp out -d out test/*.java
 java -cp out WordSquareTest enable1.txt
 ```
 
@@ -103,7 +103,7 @@ From the project root, compile both the solver and the benchmark before comparin
 
 ```sh
 mkdir -p out
-javac --release 17 -d out src/*.java test/*.java
+javac --release 17 -encoding UTF-8 -d out src/*.java test/*.java
 java -Xmx1g -cp out WordSquareBenchmark enable1.txt
 ```
 
@@ -146,19 +146,22 @@ The search measurement includes filtering the index for the puzzle's letter
 supply. The near miss has to exhaust the remaining branches rather than
 stop at the first solution; puzzle size alone does not predict runtime.
 
-In one before/after comparison on the same machine (Java 21, 1 GiB heap), the
-7 × 7 near miss went from **8.51 s to 1.81 s** median search time after adding
-letter-count filtering and checks for later row prefixes. The solvable 7 × 7
-fixture went from **533 ms to 121 ms**. These are measurements for these inputs,
-not a guarantee that the extra checks pay off on every puzzle.
+### Effect of search optimizations
 
-In a separate before/after comparison with the same settings, reserving the
-letters for mirrored cells reduced median search time from **3.14 s to 119 ms**
-for the 7 × 7 near miss and from **121 ms to 36 ms** for the solvable 7 × 7.
+The timing comparisons were run separately on the same machine (Java 21,
+1 GiB heap). Each optimization has its own baseline.
 
-Rejecting rows with too many odd letter counts cut row words tried from **393,796 to 348,222**
-on the 7 × 7 near miss and from **109,864 to 35,048** on the 6 × 6 fixture.
-These counts measure work avoided independently of timing variation.
+| Optimization | Fixture | Metric | Before | After |
+|---|---|---|---:|---:|
+| Filter by letter counts and check later row prefixes | `7-near-miss` | Median search time | 8.51 s | 1.81 s |
+| Filter by letter counts and check later row prefixes | `7-bravado` | Median search time | 533 ms | 121 ms |
+| Reserve letters for mirrored cells | `7-near-miss` | Median search time | 3.14 s | 119 ms |
+| Reserve letters for mirrored cells | `7-bravado` | Median search time | 121 ms | 36 ms |
+| Reject rows with too many odd letter counts | `7-near-miss` | Row words tried | 393,796 | 348,222 |
+| Reject rows with too many odd letter counts | `6-public` | Row words tried | 109,864 | 35,048 |
+
+The speedups are specific to these fixtures. Row counts show how much search
+work was avoided without relying on timing measurements.
 
 ## Stress-testing and practical limits
 
